@@ -9,18 +9,28 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_ACCOUNT_ID: 'df481e87714790f1464761dbe751ff77'
     steps:
       - uses: actions/checkout@v4
-      - name: Verify deployment credentials
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 'df481e87714790f1464761dbe751ff77'
-        run: |
-          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::CLOUDFLARE_API_TOKEN is missing"; exit 1; }
-          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::CLOUDFLARE_ACCOUNT_ID is missing"; exit 1; }
-      - uses: cloudflare/wrangler-action@v3
+      - uses: actions/setup-node@v4
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: 'df481e87714790f1464761dbe751ff77'
-          wranglerVersion: '4.170.0'
-          command: pages deploy economic-empowerment --project-name=nc100bwgk-economic-empowerment --branch=main
+          node-version: '22'
+      - name: Validate and deploy securely
+        env:
+          RAW_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          token="$(printf '%s' "$RAW_TOKEN" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^[Bb]earer[[:space:]]\+//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")"
+          if [[ ! "$token" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::Cloudflare token is missing or malformed. Save only the raw API token in GitHub."
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          export CLOUDFLARE_API_TOKEN="$token"
+          if ! curl --silent --fail --output /dev/null --header "Authorization: Bearer $token" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/nc100bwgk-economic-empowerment"; then
+            echo "::error::Cloudflare rejected the token or its Pages permissions."
+            exit 1
+          fi
+          npx --yes wrangler@4.170.0 pages deploy economic-empowerment --project-name=nc100bwgk-economic-empowerment --branch=main
